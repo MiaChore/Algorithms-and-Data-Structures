@@ -1,5 +1,8 @@
 #include <stdbool.h>
 #include <stdint.h>
+#include <ctype.h>
+#include <limits.h>
+#include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
@@ -109,8 +112,28 @@ int main(int argc, char *argv[]) {
     FILE *selection = NULL, *merge = NULL, *left = NULL, *right = NULL;
     int status = 1;
     if (argc == 1) {
+        char input[64];
+        long requested;
+        const long limit = LONG_MAX / (long)sizeof(Number);
+        while (true) {
+            printf("Сколько чисел сгенерировать? ");
+            fflush(stdout);
+            if (!fgets(input, sizeof input, stdin)) goto cleanup;
+            if (!strchr(input, '\n') && !feof(stdin)) {
+                int ch;
+                while ((ch = getchar()) != '\n' && ch != EOF) {}
+            } else {
+                char *end;
+                requested = strtol(input, &end, 10);
+                if (end != input) {
+                    while (isspace((unsigned char)*end)) end++;
+                    if (*end == '\0' && requested >= 0 && requested <= limit) break;
+                }
+            }
+            printf("Введите целое число от 0 до %ld.\n", limit);
+        }
         srand(1);
-        for (int i = 0; i < 5000; i++) {
+        for (long i = 0; i < requested; i++) {
             if (!writeNumber(source, rand() % 10001 - 5000)) goto ioError;
         }
     }
