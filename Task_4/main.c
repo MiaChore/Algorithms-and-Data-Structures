@@ -204,7 +204,7 @@ int askCity(const char prompt[]) {
     }
 }
 
-void printCell(const char text[], int width) {
+void printCell(FILE *out, const char text[], int width) {
     int length = 0;
 
     for (int i = 0; text[i] != '\0'; i++) {
@@ -213,29 +213,29 @@ void printCell(const char text[], int width) {
         }
     }
 
-    printf("%s", text);
+    fprintf(out, "%s", text);
 
     for (int i = length; i < width; i++) {
-        putchar(' ');
+        fputc(' ', out);
     }
 
-    printf(" | ");
+    fprintf(out, " | ");
 }
 
-void showStep(int step, int chosen, const double best[], const int parent[], const bool fixed[]) {
-    printf("\nШаг %d", step);
+void printStep(FILE *out, int step, int chosen, const double best[], const int parent[], const bool fixed[]) {
+    fprintf(out, "\nШаг %d", step);
 
     if (chosen != -1) {
-        printf(", выбран город %s", graph.names[chosen]);
+        fprintf(out, ", выбран город %s", graph.names[chosen]);
     }
 
-    putchar('\n');
+    fputc('\n', out);
 
-    printCell("Город", 20);
-    printCell("Груз", 16);
-    printCell("Предшественник", 20);
-    printCell("Зафиксирован", 13);
-    putchar('\n');
+    printCell(out, "Город", 20);
+    printCell(out, "Груз", 16);
+    printCell(out, "Предшественник", 20);
+    printCell(out, "Зафиксирован", 13);
+    fputc('\n', out);
 
     for (int i = 0; i < graph.cityCount; i++) {
         char number[64];
@@ -248,16 +248,35 @@ void showStep(int step, int chosen, const double best[], const int parent[], con
             snprintf(number, sizeof number, "%.15g", best[i]);
         }
 
-        printCell(graph.names[i], 20);
-        printCell(number, 16);
-        printCell(parent[i] == -1 ? "-" : graph.names[parent[i]], 20);
-        printCell(fixed[i] ? "да" : "нет", 13);
+        printCell(out, graph.names[i], 20);
+        printCell(out, number, 16);
+        printCell(out, parent[i] == -1 ? "-" : graph.names[parent[i]], 20);
+        printCell(out, fixed[i] ? "да" : "нет", 13);
 
-        putchar('\n');
+        fputc('\n', out);
     }
 }
 
-double dijkstra(int start, int finish, int parent[]) {
+bool showStep(FILE *log, int step, int chosen, const double best[],
+              const int parent[], const bool fixed[]) {
+    printf("Нажмите Enter для показа шага %d: ", step);
+    fflush(stdout);
+    int symbol;
+    do {
+        symbol = getchar();
+        if (symbol == EOF) return false;
+    } while (symbol != '\n');
+
+    printStep(stdout, step, chosen, best, parent, fixed);
+    printStep(log, step, chosen, best, parent, fixed);
+    if (fflush(log) == EOF || ferror(log)) {
+        puts("Ошибка записи в progress.txt");
+        return false;
+    }
+    return true;
+}
+
+bool dijkstra(int start, int finish, int parent[], FILE *log, double *capacity) {
     double best[maxCities];
     bool fixed[maxCities] = {false};
 
@@ -268,7 +287,8 @@ double dijkstra(int start, int finish, int parent[]) {
 
     best[start] = DBL_MAX;
     printf("\nПоиск: %s -> %s\n", graph.names[start], graph.names[finish]);
-    showStep(0, -1, best, parent, fixed);
+    fprintf(log, "\nПоиск: %s -> %s\n", graph.names[start], graph.names[finish]);
+    if (!showStep(log, 0, -1, best, parent, fixed)) return false;
 
     for (int step = 1; step <= graph.cityCount; step++) {
         int current = -1;
@@ -300,14 +320,15 @@ double dijkstra(int start, int finish, int parent[]) {
             }
         }
 
-        showStep(step, current, best, parent, fixed);
+        if (!showStep(log, step, current, best, parent, fixed)) return false;
 
         if (current == finish) {
             break;
         }
     }
 
-    return best[finish];
+    *capacity = best[finish];
+    return true;
 }
 
 int restorePath(int finish, const int parent[], int path[]) {
@@ -327,23 +348,16 @@ int restorePath(int finish, const int parent[], int path[]) {
     return count;
 }
 
-void findRoute(void) {
-    int start = askCity("Город отправления: ");
-    if (start == -1) return;
-
-    int via = askCity("Промежуточный город: ");
-    if (via == -1) return;
-
-    int finish = askCity("Город назначения: ");
-    if (finish == -1) return;
-
+void searchRoute(int start, int via, int finish, FILE *log) {
     int parent1[maxCities];
     int parent2[maxCities];
 
-    double first = dijkstra(start, via, parent1);
-    double second = dijkstra(via, finish, parent2);
+    double first, second;
+    if (!dijkstra(start, via, parent1, log, &first)) return;
+    if (!dijkstra(via, finish, parent2, log, &second)) return;
 
     if (first < 0 || second < 0) {
+        fputs("\nМаршрут через указанный промежуточный город отсутствует\n", log);
         printf("\nМаршрут через указанный промежуточный город отсутствует\n");
         return;
     }
@@ -354,24 +368,49 @@ void findRoute(void) {
     int count1 = restorePath(via, parent1, path1);
     int count2 = restorePath(finish, parent2, path2);
 
-    printf("\nМаршрут: ");
+    FILE *outputs[] = {stdout, log};
+    for (int k = 0; k < 2; k++) {
+        FILE *out = outputs[k];
+        fprintf(out, "\nМаршрут: ");
 
-    for (int i = 0; i < count1; i++) {
-        if (i > 0) printf(" -> ");
-        printf("%s", graph.names[path1[i]]);
+        for (int i = 0; i < count1; i++) {
+            if (i > 0) fprintf(out, " -> ");
+            fprintf(out, "%s", graph.names[path1[i]]);
+        }
+
+        for (int i = 1; i < count2; i++) {
+            fprintf(out, " -> %s", graph.names[path2[i]]);
+        }
+
+        fputc('\n', out);
+
+        if (start == via && via == finish) {
+            fprintf(out, "Поездка не требуется: все три города совпадают\n");
+        } else {
+            fprintf(out, "Максимальный груз: %.15g\n", fmin(first, second));
+        }
     }
+}
 
-    for (int i = 1; i < count2; i++) {
-        printf(" -> %s", graph.names[path2[i]]);
+void findRoute(void) {
+    int start = askCity("Город отправления: ");
+    if (start == -1) return;
+
+    int via = askCity("Промежуточный город: ");
+    if (via == -1) return;
+
+    int finish = askCity("Город назначения: ");
+    if (finish == -1) return;
+
+    FILE *log = fopen("progress.txt", "a");
+    if (log == NULL) {
+        puts("Ошибка: невозможно открыть progress.txt");
+        return;
     }
-
-    putchar('\n');
-
-    if (start == via && via == finish) {
-        printf("Поездка не требуется: все три города совпадают\n");
-    } else {
-        printf("Максимальный груз: %.15g\n", fmin(first, second));
-    }
+    fprintf(log, "\nЗапрос: %s -> %s -> %s\n", graph.names[start], graph.names[via], graph.names[finish]);
+    searchRoute(start, via, finish, log);
+    bool writeError = ferror(log) != 0;
+    if (fclose(log) == EOF || writeError) puts("Не удалось полностью сохранить журнал");
 }
 
 void showRoads(void) {
